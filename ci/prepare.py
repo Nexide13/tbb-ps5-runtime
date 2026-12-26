@@ -28,6 +28,54 @@ for name,h in sorted(pins['patches'].items()):
     if hashlib.sha256(p.read_bytes()).hexdigest()!=h: sys.exit('Patch mismatch: '+name)
     run('git','-C',sdk,'apply',p.resolve())
 run('git','-C',sdk,'apply',Path('ps5/patches/rexglue-ps5.patch').resolve())
+# The ABI hashes raw bytes. Match the 43 CRLF headers from the Windows SDK.
+for name in [
+  "include/rex/chrono/chrono.h",
+  "include/rex/platform.h",
+  "include/rex/platform/dynlib.h",
+  "include/rex/string/numeric.h",
+  "include/rex/system/xmemory.h",
+  "include/rex/thread/fiber.h",
+  "thirdparty/fmt/include/fmt/base.h",
+  "thirdparty/fmt/include/fmt/format.h",
+  "thirdparty/simde/simde/check.h",
+  "thirdparty/simde/simde/debug-trap.h",
+  "thirdparty/simde/simde/hedley.h",
+  "thirdparty/simde/simde/simde-align.h",
+  "thirdparty/simde/simde/simde-arch.h",
+  "thirdparty/simde/simde/simde-common.h",
+  "thirdparty/simde/simde/simde-constify.h",
+  "thirdparty/simde/simde/simde-detect-clang.h",
+  "thirdparty/simde/simde/simde-diagnostic.h",
+  "thirdparty/simde/simde/simde-f16.h",
+  "thirdparty/simde/simde/simde-features.h",
+  "thirdparty/simde/simde/simde-math.h",
+  "thirdparty/simde/simde/x86/avx.h",
+  "thirdparty/simde/simde/x86/avx2.h",
+  "thirdparty/simde/simde/x86/mmx.h",
+  "thirdparty/simde/simde/x86/sse.h",
+  "thirdparty/simde/simde/x86/sse2.h",
+  "thirdparty/simde/simde/x86/sse3.h",
+  "thirdparty/simde/simde/x86/sse4.1.h",
+  "thirdparty/simde/simde/x86/sse4.2.h",
+  "thirdparty/simde/simde/x86/ssse3.h",
+  "thirdparty/spdlog/include/spdlog/common.h",
+  "thirdparty/spdlog/include/spdlog/details/backtracer.h",
+  "thirdparty/spdlog/include/spdlog/details/circular_q.h",
+  "thirdparty/spdlog/include/spdlog/details/log_msg.h",
+  "thirdparty/spdlog/include/spdlog/details/log_msg_buffer.h",
+  "thirdparty/spdlog/include/spdlog/details/null_mutex.h",
+  "thirdparty/spdlog/include/spdlog/details/periodic_worker.h",
+  "thirdparty/spdlog/include/spdlog/details/registry.h",
+  "thirdparty/spdlog/include/spdlog/details/synchronous_factory.h",
+  "thirdparty/spdlog/include/spdlog/fmt/fmt.h",
+  "thirdparty/spdlog/include/spdlog/logger.h",
+  "thirdparty/spdlog/include/spdlog/spdlog.h",
+  "thirdparty/spdlog/include/spdlog/tweakme.h",
+  "thirdparty/spdlog/include/spdlog/version.h"
+]:
+    header=sdk/name
+    header.write_bytes(header.read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n'))
 run(sys.executable,'ps5/tools/module-support.py','--output','build/check')
 if 'ddff7613039a2b88dafd88f3b5f39f9a917026f9ee32216b0fdaf52d30fd5ce0' not in Path('build/check/module_abi.h').read_text():
     sys.exit('ABI mismatch: check SDK headers and line endings')
