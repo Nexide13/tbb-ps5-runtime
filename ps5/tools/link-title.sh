@@ -68,13 +68,44 @@ if $platform_has_localeconv && [[ " ${radv_link_flags[*]} " != *" --defsym=local
     printf '{\n    local:\n        localeconv;\n};\n' > "$work/link/localeconv-local.map"
     radv_link_flags+=(--defsym=localeconv=ps5_localeconv --version-script "$work/link/localeconv-local.map")
 fi
-"$sdk/bin/prospero-lld" "${radv_linker_script[@]}" --error-limit=0 --gc-sections --eh-frame-hdr --wrap=exit --wrap=_Exit --wrap=_exit --wrap=abort "${radv_link_flags[@]}" \
-    --version-script "$native/app-symbols.map" --exclude-libs=ALL \
-    -e _start -o "$work/link/llvm-pie.elf" \
-    "$work/link/obj/app_crt.o" "${objects[@]}" \
-    "$work/link/stubs/libSceAgc.so" "$work/link/stubs/libSceAgcDriver.so" \
-    "${radv_link_inputs[@]}" \
-    --as-needed "$sdk"/target/lib/*.so
+# Mesa dispatch tables include optional undefined weak entry points. The PS5
+# converter cannot import those from system PRXs; ELF requires them to be null.
+# Resolve only actually undefined weak Mesa symbols, never a strong import.
+link_elf() {
+    "$sdk/bin/prospero-lld" "${radv_linker_script[@]}" --error-limit=0 --gc-sections --eh-frame-hdr --wrap=exit --wrap=_Exit --wrap=_exit --wrap=abort "${radv_link_flags[@]}" \
+        --version-script "$native/app-symbols.map" --exclude-libs=ALL \
+        -e _start -o "$work/link/llvm-pie.elf" \
+        "$work/link/obj/app_crt.o" "${objects[@]}" "$@" \
+        "$work/link/stubs/libSceAgc.so" "$work/link/stubs/libSceAgcDriver.so" \
+        "${radv_link_inputs[@]}" \
+        --as-needed "$sdk"/target/lib/*.so
+}
+link_elf
+elf="$work/link/llvm-pie.elf"
+mesa_weak_imports() {
+    "$sdk/bin/llvm-nm" -D --undefined-only "$elf" |
+        awk '$1 ~ /^[wv]$/ && $2 ~ /^(radv_|vk_common_|wsi_)[A-Za-z0-9_]+$/ { print $2 }' | sort -u
+}
+optional_mesa=$(mesa_weak_imports)
+if [[ -n $optional_mesa ]]; then
+    echo "Resolving optional Mesa weak entry points to NULL: $optional_mesa"
+    asm="$work/link/obj/mesa-optional.S"
+    {
+        printf '.section .text.mesa_optional_refs,"ax",@progbits\n'
+        while IFS= read -r name; do
+            # A reference forces the assembler to emit the weak hidden symbol.
+            printf '.weak %s\n.hidden %s\n.quad %s\n' "$name" "$name" "$name"
+        done <<< "$optional_mesa"
+        printf '.section .note.GNU-stack,"",@progbits\n'
+    } > "$asm"
+    cc -c "$asm" -o "$work/link/obj/mesa-optional.o"
+    link_elf "$work/link/obj/mesa-optional.o"
+    remaining=$(mesa_weak_imports)
+    if [[ -n $remaining ]]; then
+        echo "Unresolved optional Mesa entry points after relink: $remaining" >&2
+        exit 1
+    fi
+fi
 # A title whose localeconv is still the console's reads every glTF fraction as 0
 # (black materials, models scaled to nothing): refuse it here, not on the console
 if $platform_has_localeconv &&
