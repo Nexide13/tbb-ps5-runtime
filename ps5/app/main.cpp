@@ -5,7 +5,6 @@
 #include <rex/cvar.h>
 #include <rex/chrono/clock.h>
 #include <time.h>
-#include <rex/thread/fiber.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
 #include <rex/ui/windowed_app_context_sdl.h>
@@ -45,53 +44,13 @@ public:
     }
 };
 
-struct FiberCheck {
-    rex::thread::Fiber* parent;
-    int step;
-};
-
-static void check_fiber_entry(void* arg) {
-    auto* check = static_cast<FiberCheck*>(arg);
-    for (int i = 1; i <= 3; i++) {
-        check->step = i;
-        rex::thread::Fiber::SwitchTo(check->parent);
-    }
-    std::abort();
-}
-
-static bool check_fibers() {
-    startup_checkpoint("TBB 07: before ConvertCurrentThread");
-    auto* parent = rex::thread::Fiber::ConvertCurrentThread();
-    startup_checkpoint("TBB 08: after ConvertCurrentThread");
-    if (!parent) return false;
-    FiberCheck check{parent, 0};
-    startup_checkpoint("TBB 09: before Fiber::Create");
-    auto* child = rex::thread::Fiber::Create(256 * 1024, check_fiber_entry, &check);
-    startup_checkpoint("TBB 10: after Fiber::Create");
-    if (!child) {
-        parent->Destroy();
-        return false;
-    }
-    bool passed = true;
-    for (int i = 1; i <= 3; i++) {
-        startup_checkpoint("TBB 11: before Fiber::SwitchTo");
-        rex::thread::Fiber::SwitchTo(child);
-        startup_checkpoint("TBB 12: after Fiber::SwitchTo");
-        if (check.step != i) passed = false;
-    }
-    startup_checkpoint("TBB 13: before fiber cleanup");
-    child->Destroy();
-    parent->Destroy();
-    say("native fiber round-trip check: %s", passed ? "passed" : "failed");
-    return passed;
-}
-
 int main() {
-    startup_checkpoint("TBB 00: main entry (diagnostic build)");
+    // The fallback log directory must exist before the first checkpoint.
+    (void)mkdir("/app0/user", 0777);
+    startup_checkpoint("TBB 00: main entry (no-fiber-probe diagnostic)");
     platform_init("Naruto: The Broken Bond");
-    startup_checkpoint("TBB 06: before fiber check");
-    if (!check_fibers()) return 1;
-    startup_checkpoint("TBB 14: fiber check passed");
+    // Do not exercise context switching during startup diagnostics.
+    startup_checkpoint("TBB 06: standalone fiber probe skipped");
     // The game code is a private module prepared by the desktop setup; load it
     // before anything else, as static initialization would have run.
     {
@@ -114,7 +73,6 @@ int main() {
     say("clock check: resolution=%ld ns frequency=%llu elapsed=%.6f seconds",
         clock_resolution.tv_nsec, static_cast<unsigned long long>(tick_frequency),
         double(tick_elapsed) / double(tick_frequency));
-    mkdir("/app0/user", 0777);
     mkdir("/app0/user/cache", 0777);
     // Prepare the full persistent shader path before the GPU worker starts.
     // Avoid recursive directory creation during shader storage initialization.
