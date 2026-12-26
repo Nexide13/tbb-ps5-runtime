@@ -20,8 +20,10 @@ subprocess.run(['cmake', '-S', str(ROOT / 'ps5/runtime'), '-B', str(build), '-G'
                 '-DCMAKE_BUILD_TYPE=Release', '-DNARUTO_BUILD_APP=ON',
                 '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'], check=True, env=env)
 rows = json.loads((build / 'compile_commands.json').read_text())
-targets = [str(Path(row['output']).relative_to(build)) for row in rows
-           if '/app/CMakeFiles/naruto_app.dir/' in row['output']]
+# CMake may record object paths relative to each command's working directory.
+objects = [(Path(row['directory']) / row['output']).resolve() for row in rows]
+targets = [str(obj.relative_to(build)) for obj in objects
+           if '/app/CMakeFiles/naruto_app.dir/' in obj.as_posix() and obj.suffix == '.o']
 if not targets:
     raise SystemExit('No native app compile targets found')
 print(f'Compiling {len(targets)} app objects', flush=True)
