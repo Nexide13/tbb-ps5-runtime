@@ -1,0 +1,27 @@
+name: PS5 runtime
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ci/**', 'ps5/**']
+permissions:
+  contents: read
+concurrency:
+  group: ps5-runtime
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build runtime without game files
+        run: bash ci/bootstrap.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ps5-runtime
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
