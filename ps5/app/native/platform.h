@@ -17,6 +17,8 @@ extern "C" {
 /* Standard error into klog (each line prefixed with the title's name), and
  * the shell's splash dismissed. Call first. */
 void platform_init(const char *title_name);
+/* Best-effort startup checkpoints, before formatted logging is available. */
+void startup_checkpoint(const char *message);
 
 /* One line to klog, flushed. */
 void say(const char *format, ...) __attribute__((format(printf, 1, 2)));

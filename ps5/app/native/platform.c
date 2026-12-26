@@ -13,6 +13,9 @@
 #include <ps5platform/klog.h>
 
 #include <pthread.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -44,15 +47,42 @@ int sceAudioOutOutput(int32_t port, const void *samples);
 int sceAudioOutClose(int32_t port);
 int sceKernelUsleep(uint32_t microseconds);
 
+/* Avoid formatting, heap allocation and floating point in early diagnostics.
+ * A writable log is optional; stderr remains useful with a console klog viewer.
+ * Append so a new crash does not destroy earlier evidence. */
+void
+startup_checkpoint(const char *message)
+{
+   const int saved_errno = errno;
+   size_t length = 0;
+   while (message[length]) ++length;
+   (void)write(STDERR_FILENO, message, length);
+   (void)write(STDERR_FILENO, "\n", 1);
+   int fd = open("/data/tbb-startup.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+   if (fd < 0)
+      fd = open("/app0/user/tbb-startup.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+   if (fd >= 0) {
+      (void)write(fd, message, length);
+      (void)write(fd, "\n", 1);
+      (void)close(fd);
+   }
+   errno = saved_errno;
+}
+
 void
 platform_init(const char *title_name)
 {
+   startup_checkpoint("TBB 01: platform_init entry");
    static char prefix[64];
    snprintf(prefix, sizeof(prefix), "[%s] ", title_name);
+   startup_checkpoint("TBB 02: before klog capture");
    const int captured = ps5_klog_capture_stderr(prefix);
+   startup_checkpoint("TBB 03: after klog capture");
    say("starts (standard error to klog: %s)", captured == 0 ? "yes" : "no");
    /* The shell's splash covers the title's frames until it is dismissed. */
+   startup_checkpoint("TBB 04: before hiding splash");
    say("splash dismissed: %d", sceSystemServiceHideSplashScreen());
+   startup_checkpoint("TBB 05: after hiding splash");
 }
 
 void
