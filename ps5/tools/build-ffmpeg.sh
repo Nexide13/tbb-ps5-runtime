@@ -6,7 +6,10 @@ source_dir="$root/.deps/src/ffmpeg-xma"
 build="$root/build/ps5-ffmpeg"
 export PS5_PAYLOAD_SDK=${PS5_PAYLOAD_SDK:-$root/../Links-Awakening-PS5/.deps/native/ps5-payload-sdk}
 export PATH="$root/../Links-Awakening-PS5/.deps/host/nasm/bin:$PS5_PAYLOAD_SDK/bin:$PATH"
-compiler=$HOME/ps5sdk/native-app-boilerplate/tooling/prospero-clang18
+compiler="$PS5_PAYLOAD_SDK/bin/prospero-clang"
+# The payload wrapper supplies the correct CRT, library search paths and linker.
+# Retain the configure diagnostic if FFmpeg rejects the cross compiler.
+trap 'status=$?; if [[ $status != 0 && -f ffbuild/config.log ]]; then tail -100 ffbuild/config.log >&2; fi; exit "$status"' EXIT
 # This is ReXGlue's custom XMAFRAMES decoder, not stock FFmpeg's XMA decoder.
 if [[ ! -f "$source_dir/configure" ]]; then
     mkdir -p "$source_dir"
