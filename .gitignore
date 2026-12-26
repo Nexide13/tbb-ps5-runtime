@@ -1,0 +1,8 @@
+build/
+upstream/
+.deps/
+*.module
+*.iso
+*.ISO
+game/
+generated/
