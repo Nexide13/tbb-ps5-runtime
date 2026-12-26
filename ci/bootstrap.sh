@@ -25,7 +25,7 @@ exec "$PS5_PAYLOAD_SDK/bin/prospero-clang" "$@"
 EOF
 cat > "$tooling/prospero-clang18++" <<'EOF'
 #!/usr/bin/env bash
-exec "$PS5_PAYLOAD_SDK/bin/prospero-clang++" -isystem "$PS5_PAYLOAD_SDK/target/include" "$@"
+exec "$PS5_PAYLOAD_SDK/bin/prospero-clang++" -isystem "$PS5_PAYLOAD_SDK/target/include/c++/v1" -isystem "$PS5_PAYLOAD_SDK/target/include" "$@"
 EOF
 chmod +x "$tooling/prospero-clang18" "$tooling/prospero-clang18++"
 # Fail early if either PS5 compiler or its headers cannot be used.
