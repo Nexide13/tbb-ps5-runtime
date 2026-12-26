@@ -2,6 +2,7 @@
 // the player's own disc). Adapted from the Link's Awakening PS5 port's loader;
 // adds static constructors (.init_array and .ctors) for C++ modules.
 #include "loader.h"
+#include "../app/native/platform.h"
 
 #include <elf.h>
 #ifndef R_X86_64_JUMP_SLOT
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -247,6 +249,24 @@ bool Image::load(const char *path, Resolver resolve, std::string &error) {
         for (const void *frame : frames_) __register_frame(frame);
         memory_ = mapping;
         size_ = span;
+        // Record the actual runtime mapping, not an assumed image base.
+        // No guest addresses or contents are read for this diagnostic.
+        char mapping_line[192];
+        const auto mapped_base = reinterpret_cast<uintptr_t>(mapping);
+        std::snprintf(mapping_line, sizeof(mapping_line),
+                      "TBB MODULE_MAP pid=%d base=0x%016llx span=0x%016llx",
+                      static_cast<int>(getpid()),
+                      static_cast<unsigned long long>(mapped_base),
+                      static_cast<unsigned long long>(span));
+        startup_checkpoint(mapping_line);
+        for (const auto& ph : segments) {
+            if (!(ph.p_flags & PF_X)) continue;
+            std::snprintf(mapping_line, sizeof(mapping_line),
+                          "TBB MODULE_EXEC start=0x%016llx end=0x%016llx",
+                          static_cast<unsigned long long>(mapped_base + ph.p_vaddr),
+                          static_cast<unsigned long long>(mapped_base + ph.p_vaddr + ph.p_memsz));
+            startup_checkpoint(mapping_line);
+        }
         for (uintptr_t fn : constructors) reinterpret_cast<void (*)()>(fn)();
         return true;
     } catch (const std::exception &ex) {
