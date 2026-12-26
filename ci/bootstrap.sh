@@ -37,6 +37,10 @@ echo 'PS5 C and C++ compiler probes passed'
 python3 "$d/ps5/tools/sdl-only.py"
 bash ps5/tools/build-ffmpeg.sh
 python3 ps5/tools/build-title.py --jobs 2
+# Preserve the runtime-only symbols and intermediate ELF for crash symbolication.
+mkdir -p build/diagnostics
+cp build/native-title/link/llvm-pie.elf build/diagnostics/
+llvm-nm -n --defined-only build/diagnostics/llvm-pie.elf > build/diagnostics/runtime-symbols.txt
 out=build/release/PPSA99825
 mkdir -p "$out/sce_sys" "$out/sce_module"
 cp build/native-title/eboot.bin ps5/config/broken_bond.toml "$out/"
