@@ -7,6 +7,8 @@
 #include <time.h>
 #include <rex/thread/fiber.h>
 #include <rex/logging.h>
+#include <rex/memory/utils.h>
+#include <cstdint>
 #include <rex/rex_app.h>
 #include <rex/ui/windowed_app_context_sdl.h>
 #include <cstdio>
@@ -86,12 +88,69 @@ static bool check_fibers() {
     return passed;
 }
 
+// Isolated backend regression probe. No guest address or game data is used.
+static bool check_memory_backend() {
+    using namespace rex::memory;
+    constexpr size_t block = 64 * 1024;
+    constexpr size_t bytes = 3 * block;
+    constexpr size_t words = block / sizeof(uint32_t);
+    startup_checkpoint("VM selftest: begin");
+    auto handle = CreateFileMappingHandle({}, bytes, PageAccess::kNoAccess, false);
+    if (handle == kFileMappingHandleInvalid) {
+        startup_checkpoint("VM selftest: FAIL create mapping");
+        return false;
+    }
+    struct MappingGuard {
+        FileMappingHandle handle;
+        ~MappingGuard() { CloseFileMappingHandle(handle, {}); }
+    } guard{handle};
+    auto* a = static_cast<unsigned char*>(
+        MapFileView(handle, nullptr, bytes, PageAccess::kNoAccess, 0));
+    auto* b = static_cast<unsigned char*>(
+        MapFileView(handle, nullptr, bytes, PageAccess::kNoAccess, 0));
+    if (!a || !b || a == b) {
+        startup_checkpoint("VM selftest: FAIL reserve two views");
+        return false;
+    }
+    auto pattern = [](size_t index, size_t word) -> uint32_t {
+        return 0x71B3A501u ^ (uint32_t(index + 1) * 0x01010101u) ^ uint32_t(word);
+    };
+    for (size_t i = 0; i < 3; ++i) {
+        startup_checkpoint("VM selftest: before commit");
+        if (AllocFixed(a + i * block, block, AllocationType::kCommit,
+                       PageAccess::kReadWrite) != a + i * block ||
+            AllocFixed(b + i * block, block, AllocationType::kCommit,
+                       PageAccess::kReadWrite) != b + i * block) {
+            startup_checkpoint("VM selftest: FAIL commit");
+            return false;
+        }
+        // Volatile access forces real writes and reads across both views.
+        auto* write = reinterpret_cast<volatile uint32_t*>(a + i * block);
+        for (size_t j = 0; j < words; ++j) write[j] = pattern(i, j);
+        // Ensure newly committed blocks do not alias or erase older ones.
+        for (size_t k = 0; k <= i; ++k) {
+            auto* primary = reinterpret_cast<volatile uint32_t*>(a + k * block);
+            auto* alias = reinterpret_cast<volatile uint32_t*>(b + k * block);
+            for (size_t j = 0; j < words; ++j) {
+                if (primary[j] != pattern(k, j) || alias[j] != pattern(k, j)) {
+                    startup_checkpoint("VM selftest: FAIL write persistence or alias");
+                    return false;
+                }
+            }
+        }
+        startup_checkpoint("VM selftest: block verified");
+    }
+    startup_checkpoint("VM selftest: PASS");
+    return true;
+}
+
 int main() {
     startup_checkpoint("TBB 00: main entry (diagnostic build)");
     platform_init("Naruto: The Broken Bond");
     startup_checkpoint("TBB 06: before fiber check");
     if (!check_fibers()) return 1;
     startup_checkpoint("TBB 14: fiber check passed");
+    if (!check_memory_backend()) return 1;
     // The game code is a private module prepared by the desktop setup; load it
     // before anything else, as static initialization would have run.
     {
