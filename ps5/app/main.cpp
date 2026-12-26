@@ -60,19 +60,26 @@ static void check_fiber_entry(void* arg) {
 }
 
 static bool check_fibers() {
+    startup_checkpoint("TBB 07: before ConvertCurrentThread");
     auto* parent = rex::thread::Fiber::ConvertCurrentThread();
+    startup_checkpoint("TBB 08: after ConvertCurrentThread");
     if (!parent) return false;
     FiberCheck check{parent, 0};
+    startup_checkpoint("TBB 09: before Fiber::Create");
     auto* child = rex::thread::Fiber::Create(256 * 1024, check_fiber_entry, &check);
+    startup_checkpoint("TBB 10: after Fiber::Create");
     if (!child) {
         parent->Destroy();
         return false;
     }
     bool passed = true;
     for (int i = 1; i <= 3; i++) {
+        startup_checkpoint("TBB 11: before Fiber::SwitchTo");
         rex::thread::Fiber::SwitchTo(child);
+        startup_checkpoint("TBB 12: after Fiber::SwitchTo");
         if (check.step != i) passed = false;
     }
+    startup_checkpoint("TBB 13: before fiber cleanup");
     child->Destroy();
     parent->Destroy();
     say("native fiber round-trip check: %s", passed ? "passed" : "failed");
@@ -80,17 +87,22 @@ static bool check_fibers() {
 }
 
 int main() {
+    startup_checkpoint("TBB 00: main entry (diagnostic build)");
     platform_init("Naruto: The Broken Bond");
+    startup_checkpoint("TBB 06: before fiber check");
     if (!check_fibers()) return 1;
+    startup_checkpoint("TBB 14: fiber check passed");
     // The game code is a private module prepared by the desktop setup; load it
     // before anything else, as static initialization would have run.
     {
         std::string error;
+        startup_checkpoint("TBB 15: before module load");
         if (!broken_bond_module::Load(broken_bond_module::kPath, error)) {
             say("Naruto game module not loaded: %s", error.c_str());
             return 1;
         }
     }
+    startup_checkpoint("TBB 16: module loaded; before clock check");
     timespec clock_resolution{};
     clock_getres(CLOCK_MONOTONIC, &clock_resolution);
     const auto tick_start = rex::chrono::Clock::host_tick_count_platform();
@@ -98,6 +110,7 @@ int main() {
     nanosleep(&clock_check_delay, nullptr);
     const auto tick_elapsed = rex::chrono::Clock::host_tick_count_platform() - tick_start;
     const auto tick_frequency = rex::chrono::Clock::host_tick_frequency_platform();
+    startup_checkpoint("TBB 17: clock calls completed");
     say("clock check: resolution=%ld ns frequency=%llu elapsed=%.6f seconds",
         clock_resolution.tv_nsec, static_cast<unsigned long long>(tick_frequency),
         double(tick_elapsed) / double(tick_frequency));
@@ -107,6 +120,7 @@ int main() {
     // Avoid recursive directory creation during shader storage initialization.
     mkdir("/app0/user/cache/shaders", 0777);
     mkdir("/app0/user/cache/shaders/shareable", 0777);
+    startup_checkpoint("TBB 18: before SDL environment");
     SDL_Environment* environment = SDL_GetEnvironment();
     SDL_SetEnvironmentVariable(environment, "SDL_VIDEODRIVER", "dummy", true);
     SDL_SetEnvironmentVariable(environment, "SDL_AUDIODRIVER", "ps5", true);
@@ -116,20 +130,25 @@ int main() {
     // Native-title sandboxes reject chdir; optional files use absolute paths.
     char mappings[] = "--hid_mappings_file=/app0/gamecontrollerdb.txt";
     char* arguments[] = {executable, gpu, video, mappings, nullptr};
+    startup_checkpoint("TBB 19: before runtime configuration");
     rex::cvar::Init(4, arguments);
     rex::cvar::ApplyEnvironment();
     rex::InitLoggingEarly();
     try {
+        startup_checkpoint("TBB 20: before SDL context");
         rex::ui::SDLWindowedAppContext context;
         if (!context.Initialize()) return 1;
         if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
             say("Controller initialization failed: %s", SDL_GetError());
             return 1;
         }
+        startup_checkpoint("TBB 21: before input initialization");
         ps5_input_initialize();
         int result = 1;
         {
+            startup_checkpoint("TBB 22: before app construction");
             BrokenBondApp app(context);
+            startup_checkpoint("TBB 23: before app initialization");
             if (static_cast<rex::ui::WindowedApp&>(app).OnInitialize()) result = context.RunMainMessageLoop();
             app.InvokeOnDestroy();
         }
