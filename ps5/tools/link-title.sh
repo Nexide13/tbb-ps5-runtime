@@ -68,9 +68,9 @@ if $platform_has_localeconv && [[ " ${radv_link_flags[*]} " != *" --defsym=local
     printf '{\n    local:\n        localeconv;\n};\n' > "$work/link/localeconv-local.map"
     radv_link_flags+=(--defsym=localeconv=ps5_localeconv --version-script "$work/link/localeconv-local.map")
 fi
-# Mesa dispatch tables include optional undefined weak entry points. The PS5
-# converter cannot import those from system PRXs; ELF requires them to be null.
-# Resolve only actually undefined weak Mesa symbols, never a strong import.
+# Optional undefined weak references without a provider resolve to NULL in ELF.
+# The PS5 converter cannot encode these as system imports. Preserve all weak
+# symbols exported by a real SDK stub, and never modify a strong import.
 link_elf() {
     "$sdk/bin/prospero-lld" "${radv_linker_script[@]}" --error-limit=0 --gc-sections --eh-frame-hdr --wrap=exit --wrap=_Exit --wrap=_exit --wrap=abort "${radv_link_flags[@]}" \
         --version-script "$native/app-symbols.map" --exclude-libs=ALL \
@@ -82,27 +82,35 @@ link_elf() {
 }
 link_elf
 elf="$work/link/llvm-pie.elf"
-mesa_weak_imports() {
+# Build a set of real SDK/AGC exports, rather than guessing Mesa prefixes.
+export_list="$work/link/sdk-exports.txt"
+"$sdk/bin/llvm-nm" -D --defined-only "$sdk"/target/lib/*.so \
+    "$work/link/stubs/libSceAgc.so" "$work/link/stubs/libSceAgcDriver.so" |
+    awk 'NF >= 3 { name = $NF; sub(/@.*/, "", name); print name }' |
+    LC_ALL=C sort -u > "$export_list"
+unprovided_weak_imports() {
     "$sdk/bin/llvm-nm" -D --undefined-only "$elf" |
-        awk '$1 ~ /^[wv]$/ && $2 ~ /^(radv_|vk_common_|wsi_)[A-Za-z0-9_]+$/ { print $2 }' | sort -u
+        awk '$1 ~ /^[wv]$/ && $2 ~ /^[A-Za-z_][A-Za-z0-9_]*$/ { print $2 }' |
+        LC_ALL=C sort -u > "$work/link/weak-imports.txt" || return 1
+    LC_ALL=C comm -23 "$work/link/weak-imports.txt" "$export_list"
 }
-optional_mesa=$(mesa_weak_imports)
-if [[ -n $optional_mesa ]]; then
-    echo "Resolving optional Mesa weak entry points to NULL: $optional_mesa"
+optional_weak=$(unprovided_weak_imports)
+if [[ -n $optional_weak ]]; then
+    echo "Resolving unprovided weak entry points to NULL: $optional_weak"
     asm="$work/link/obj/mesa-optional.S"
     {
         printf '.section .text.mesa_optional_refs,"ax",@progbits\n'
         while IFS= read -r name; do
             # A reference forces the assembler to emit the weak hidden symbol.
             printf '.weak %s\n.hidden %s\n.quad %s\n' "$name" "$name" "$name"
-        done <<< "$optional_mesa"
+        done <<< "$optional_weak"
         printf '.section .note.GNU-stack,"",@progbits\n'
     } > "$asm"
     cc -c "$asm" -o "$work/link/obj/mesa-optional.o"
     link_elf "$work/link/obj/mesa-optional.o"
-    remaining=$(mesa_weak_imports)
+    remaining=$(unprovided_weak_imports)
     if [[ -n $remaining ]]; then
-        echo "Unresolved optional Mesa entry points after relink: $remaining" >&2
+        echo "Unresolved weak entry points after relink: $remaining" >&2
         exit 1
     fi
 fi
