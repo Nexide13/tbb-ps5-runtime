@@ -24,10 +24,12 @@ if not args.link_only:
     run(sys.executable, ROOT / 'ps5/tools/build-game-objects.py', '--jobs', args.jobs)
 build = ROOT / 'build/ps5-game'
 rows = json.loads((build / 'compile_commands.json').read_text())
+# Resolve the same CMake paths used by build-game-objects.py.
+compiled_objects = [(Path(row['directory']) / row['output']).resolve() for row in rows]
 archives = []
 for name in ('naruto_app',):
-    objects = [Path(row['output']) for row in rows
-               if f'/app/CMakeFiles/{name}.dir/' in row['output'] and row['output'].endswith('.o')]
+    objects = [obj for obj in compiled_objects
+               if f'/app/CMakeFiles/{name}.dir/' in obj.as_posix() and obj.suffix == '.o']
     if not objects or any(not obj.is_file() for obj in objects):
         raise SystemExit(f'Missing native objects for {name}')
     archive = build / f'lib{name}.a'
