@@ -28,6 +28,38 @@ for name,h in sorted(pins['patches'].items()):
     if hashlib.sha256(p.read_bytes()).hexdigest()!=h: sys.exit('Patch mismatch: '+name)
     run('git','-C',sdk,'apply',p.resolve())
 run('git','-C',sdk,'apply',Path('ps5/patches/rexglue-ps5.patch').resolve())
+# Diagnostic-only trace of the generic virtual-memory export. Fail closed if its
+# pinned source changes rather than silently skipping instrumentation.
+vm_source = sdk / 'src/kernel/xboxkrnl/xboxkrnl_memory.cpp'
+vm_text = vm_source.read_text()
+vm_start = vm_text.index('u32 NtAllocateVirtualMemory_entry(')
+vm_end = vm_text.index('u32 NtProtectVirtualMemory_entry(', vm_start)
+vm_body = vm_text[vm_start:vm_end]
+vm_anchor = '  REXKRNL_IMPORT_TRACE('
+assert vm_body.count(vm_anchor) == 1
+vm_trace = r'''  REXKRNL_INFO("[VM alloc] request base={:#x} size={:#x} type={:#x} protect={:#x} debug={}",
+               input_base, input_size, uint32_t(alloc_type), uint32_t(protect_bits),
+               uint32_t(debug_memory));
+  auto trace_result = [&](uint32_t status, uint32_t out_base = 0, uint32_t out_size = 0,
+                          bool previously_committed = false) -> uint32_t {
+    REXKRNL_INFO("[VM alloc] result status={:#x} requested_base={:#x} requested_size={:#x} "
+                 "returned_base={:#x} returned_size={:#x} type={:#x} protect={:#x} prior_commit={}",
+                 status, input_base, input_size, out_base, out_size, uint32_t(alloc_type),
+                 uint32_t(protect_bits), previously_committed);
+    return status;
+  };
+'''
+vm_body = vm_body.replace(vm_anchor, vm_trace + vm_anchor, 1)
+for vm_status, vm_count in [('X_STATUS_INVALID_PARAMETER', 5), ('X_STATUS_ACCESS_DENIED', 1),
+                            ('X_STATUS_NO_MEMORY', 1)]:
+    vm_return = 'return ' + vm_status + ';'
+    assert vm_body.count(vm_return) == vm_count, vm_status
+    vm_body = vm_body.replace(vm_return, 'return trace_result(' + vm_status + ');')
+assert vm_body.count('return X_STATUS_SUCCESS;') == 1
+vm_body = vm_body.replace('return X_STATUS_SUCCESS;', 
+                          'return trace_result(X_STATUS_SUCCESS, address, adjusted_size, was_commited);')
+vm_source.write_text(vm_text[:vm_start] + vm_body + vm_text[vm_end:])
+
 # The ABI hashes raw bytes. Match the 43 CRLF headers from the Windows SDK.
 for name in [
   "include/rex/chrono/chrono.h",
