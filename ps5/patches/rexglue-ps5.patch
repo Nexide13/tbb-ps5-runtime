@@ -994,7 +994,7 @@ index fcfd6c9..5008222 100644
  #include <dlfcn.h>
  
 diff --git a/src/core/exception_handler_posix.cpp b/src/core/exception_handler_posix.cpp
-index 8b1c76a..38a1db4 100644
+index 8b1c76a..7bcbf19 100644
 --- a/src/core/exception_handler_posix.cpp
 +++ b/src/core/exception_handler_posix.cpp
 @@ -17,7 +17,7 @@
@@ -1006,17 +1006,19 @@ index 8b1c76a..38a1db4 100644
  
  #include <signal.h>
  
-@@ -30,6 +30,9 @@
+@@ -30,6 +30,11 @@
  #include <rex/platform.h>
  
  #include <ucontext.h>
 +#if REX_PLATFORM_PS5
 +#include <unistd.h>
++#include <fcntl.h>
++#include <rex/system/thread_state.h>
 +#endif
  
  namespace rex::arch {
  
-@@ -85,6 +88,29 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -85,6 +90,29 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
    thread_context.r15 = uint64_t(mcontext->__ss.__r15);
    std::memcpy(thread_context.xmm_registers, &mcontext->__fs.__fpu_xmm0,
                sizeof(thread_context.xmm_registers));
@@ -1046,7 +1048,7 @@ index 8b1c76a..38a1db4 100644
  #else
    thread_context.rip = uint64_t(mcontext.gregs[REG_RIP]);
    thread_context.eflags = uint32_t(mcontext.gregs[REG_EFL]);
-@@ -187,6 +213,10 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -187,6 +215,10 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
        access_violation_operation = (uint64_t(mcontext->__es.__err) & kX86PageFaultErrorCodeWrite)
                                         ? Exception::AccessViolationOperation::kWrite
                                         : Exception::AccessViolationOperation::kRead;
@@ -1057,7 +1059,7 @@ index 8b1c76a..38a1db4 100644
  #else
        access_violation_operation = (uint64_t(mcontext.gregs[REG_ERR]) & kX86PageFaultErrorCodeWrite)
                                         ? Exception::AccessViolationOperation::kWrite
-@@ -331,6 +361,41 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -331,6 +363,41 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
                          modified_register_index * sizeof(vec128_t),
                      &thread_context.xmm_registers[modified_register_index], sizeof(vec128_t));
        }
@@ -1099,13 +1101,68 @@ index 8b1c76a..38a1db4 100644
  #else
        mcontext.gregs[REG_RIP] = greg_t(thread_context.rip);
        mcontext.gregs[REG_EFL] = greg_t(thread_context.eflags);
-@@ -417,6 +482,19 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
+@@ -417,6 +484,74 @@ static void ExceptionHandlerCallback(int signal_number, siginfo_t* signal_info,
        return;
      }
    }
 +#if REX_PLATFORM_PS5
 +  // Never retry an unhandled fault indefinitely. Returning with the original
 +  // context faults again, so restore the previous disposition for that retry.
++  // Only for fatal faults: capture integer context without allocating or
++  // touching the faulting memory. The guest context is a best-effort snapshot.
++  char fault_record[2048];
++  size_t used = 0;
++  auto append = [&](const char* s) {
++    while (*s && used < sizeof(fault_record)) fault_record[used++] = *s++;
++  };
++  auto hex_field = [&](const char* name, uint64_t value) {
++    append(name);
++    append("=0x");
++    static constexpr char digits[] = "0123456789abcdef";
++    for (int shift = 60; shift >= 0; shift -= 4) {
++      if (used < sizeof(fault_record)) fault_record[used++] = digits[(value >> shift) & 15];
++    }
++    append("\n");
++  };
++  append("=== RUNTIME FATAL CONTEXT v1 ===\n");
++  hex_field("signal", uint64_t(signal_number));
++  hex_field("si_code", uint64_t(signal_info->si_code));
++  hex_field("fault_address", reinterpret_cast<uintptr_t>(signal_info->si_addr));
++  hex_field("host_rip", uint64_t(mcontext.mc_rip));
++  hex_field("host_rflags", uint64_t(mcontext.mc_rflags));
++  hex_field("host_error", uint64_t(mcontext.mc_err));
++  hex_field("runtime_anchor", reinterpret_cast<uintptr_t>(&ExceptionHandlerCallback));
++  static constexpr const char* names[] = {
++      "host_rax", "host_rcx", "host_rdx", "host_rbx",
++      "host_rsp", "host_rbp", "host_rsi", "host_rdi",
++      "host_r8", "host_r9", "host_r10", "host_r11",
++      "host_r12", "host_r13", "host_r14", "host_r15"};
++  for (size_t i = 0; i < 16; ++i) hex_field(names[i], thread_context.int_registers[i]);
++  if (auto* state = rex::runtime::ThreadState::Get()) {
++    hex_field("guest_thread_id", state->thread_id());
++    if (const auto* ctx = state->context()) {
++      hex_field("guest_lr", ctx->lr);
++      hex_field("guest_r0", ctx->r0.u64);
++      hex_field("guest_r1", ctx->r1.u64);
++      hex_field("guest_r2", ctx->r2.u64);
++      hex_field("guest_r3", ctx->r3.u64);
++      hex_field("guest_r4", ctx->r4.u64);
++      hex_field("guest_r5", ctx->r5.u64);
++      hex_field("guest_r13", ctx->r13.u64);
++      hex_field("guest_ctr", ctx->ctr.u64);
++      hex_field("guest_last_indirect_target", ctx->last_indirect_target);
++    }
++  } else {
++    append("guest_context=unbound\n");
++  }
++  append("=== END FATAL CONTEXT ===\n");
++  int fd = open("/data/tbb-fault.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
++  if (fd < 0) fd = open("/app0/user/tbb-fault.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
++  if (fd >= 0) {
++    (void)write(fd, fault_record, used);
++    (void)close(fd);
++  }
++  (void)write(STDERR_FILENO, fault_record, used);
 +  const char message[] = "[Naruto] unhandled host fault; restoring signal disposition\n";
 +  (void)write(STDERR_FILENO, message, sizeof(message) - 1);
 +  struct sigaction previous = signal_number == SIGILL ? original_sigill_handler_
