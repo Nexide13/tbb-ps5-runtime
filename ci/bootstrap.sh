@@ -15,8 +15,25 @@ export PS5_PAYLOAD_SDK="$d/.deps/native/ps5-payload-sdk"
 python3 "$d/ps5/tools/platform-only.py" --build-radv
 v="$d/.deps/src/vulkan"
 ln -s "$v" ../PS5_Vulkan
-mkdir -p "$HOME/ps5sdk"
-ln -s "$v" "$HOME/ps5sdk/native-app-boilerplate"
+# The Vulkan checkout has a non-executable C wrapper and no C++ wrapper.
+# Give CMake dedicated executable launchers for the prepared PS5 SDK instead.
+tooling="$HOME/ps5sdk/native-app-boilerplate/tooling"
+mkdir -p "$tooling"
+cat > "$tooling/prospero-clang18" <<'EOF'
+#!/usr/bin/env bash
+exec "$PS5_PAYLOAD_SDK/bin/prospero-clang" "$@"
+EOF
+cat > "$tooling/prospero-clang18++" <<'EOF'
+#!/usr/bin/env bash
+exec "$PS5_PAYLOAD_SDK/bin/prospero-clang++" -isystem "$PS5_PAYLOAD_SDK/target/include" "$@"
+EOF
+chmod +x "$tooling/prospero-clang18" "$tooling/prospero-clang18++"
+# Fail early if either PS5 compiler or its headers cannot be used.
+printf '#include <stdint.h>\nuint32_t probe(void) { return 1; }\n' > "$RUNNER_TEMP/ps5-probe.c"
+printf '#include <vector>\nint probe() { return std::vector<int>{1}.front(); }\n' > "$RUNNER_TEMP/ps5-probe.cpp"
+"$tooling/prospero-clang18" -c "$RUNNER_TEMP/ps5-probe.c" -o "$RUNNER_TEMP/ps5-probe-c.o"
+"$tooling/prospero-clang18++" -std=c++23 -c "$RUNNER_TEMP/ps5-probe.cpp" -o "$RUNNER_TEMP/ps5-probe-cxx.o"
+echo 'PS5 C and C++ compiler probes passed'
 python3 "$d/ps5/tools/sdl-only.py"
 bash ps5/tools/build-ffmpeg.sh
 python3 ps5/tools/build-title.py --jobs 2
